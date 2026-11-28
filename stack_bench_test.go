@@ -30,9 +30,8 @@ type benchStack struct {
 
 func benchSMap(b *testing.B, bench benchStack) {
 	for _, m := range [...]Interface{
-		&stack.LockFree{},
-		&SLStack{},
-		// &stack.LAStack{},
+		&stack.MuxType[any]{},
+		// &stack.LockFree{},
 	} {
 		b.Run(fmt.Sprintf("%T", m), func(b *testing.B) {
 			m = reflect.New(reflect.TypeOf(m).Elem()).Interface().(Interface)
@@ -53,7 +52,8 @@ func benchSMap(b *testing.B, bench benchStack) {
 
 func BenchmarkPush(b *testing.B) {
 	benchSMap(b, benchStack{
-		setup: func(_ *testing.B, m Interface) {
+		setup: func(b *testing.B, m Interface) {
+			m.Init(prevPushSize)
 		},
 
 		perG: func(b *testing.B, pb *testing.PB, i int, m Interface) {
@@ -64,12 +64,25 @@ func BenchmarkPush(b *testing.B) {
 	})
 }
 
-func BenchmarkEmpty(b *testing.B) {
+func BenchmarkPushFull(b *testing.B) {
+	benchSMap(b, benchStack{
+		setup: func(b *testing.B, m Interface) {
+			m.Init(1)
+			m.Push(1)
+		},
+
+		perG: func(b *testing.B, pb *testing.PB, i int, m Interface) {
+			for ; pb.Next(); i++ {
+				m.Push(i)
+			}
+		},
+	})
+}
+
+func BenchmarkPopEmpty(b *testing.B) {
 	// 由于预存的数量<出队数量，无法准确测试dequeue
 	benchSMap(b, benchStack{
 		setup: func(b *testing.B, m Interface) {
-			for i := 0; i < prevPushSize; i++ {
-			}
 		},
 
 		perG: func(b *testing.B, pb *testing.PB, i int, m Interface) {
@@ -84,6 +97,7 @@ func BenchmarkPop(b *testing.B) {
 	// 由于预存的数量<出队数量，无法准确测试dequeue
 	benchSMap(b, benchStack{
 		setup: func(b *testing.B, m Interface) {
+			m.Init(prevPushSize)
 			for i := 0; i < prevPushSize; i++ {
 				m.Push(i)
 			}
@@ -99,7 +113,8 @@ func BenchmarkPop(b *testing.B) {
 
 func BenchmarkStackBalance(b *testing.B) {
 	benchSMap(b, benchStack{
-		setup: func(_ *testing.B, m Interface) {
+		setup: func(b *testing.B, m Interface) {
+			m.Init(prevPushSize)
 			for i := 0; i < prevPushSize/2; i++ {
 				m.Push(i)
 			}
