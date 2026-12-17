@@ -12,11 +12,12 @@ const (
 	DefaultCap = 1 << 8
 )
 
+// MuxSlice 固定大小的互斥锁数组栈
 type MuxSlice struct {
 	MuxType[any]
 }
 
-// MuxType[T any] 固定大小的互斥锁数组栈
+// MuxType[T any] 栈的泛式实现。使用互斥锁保证线程安全
 type MuxType[T any] struct {
 	cap atomic.Uint32
 	top atomic.Uint32
@@ -30,6 +31,7 @@ type MuxType[T any] struct {
 
 var errStackFull = errors.New("MuxSlice: stack is full")
 
+// Init 初始化栈，如果cap小于1，则使用默认值DefaultCap，如果大于MaxCap，则使用MaxCap
 func (s *MuxType[T]) Init(cap int) {
 	s.once.Do(func() {
 		if cap < 1 {
@@ -43,8 +45,27 @@ func (s *MuxType[T]) Init(cap int) {
 	})
 }
 
-// Push push an element to the stack
-// return true if success, false if failed
+// Cap 返回栈的容量
+func (s *MuxType[T]) Cap() int {
+	return int(s.cap.Load())
+}
+
+// Len 返回栈的长度
+func (s *MuxType[T]) Len() int {
+	return int(s.top.Load())
+}
+
+// Empty 判断栈是否为空
+func (s *MuxType[T]) Empty() bool {
+	return s.top.Load() == 0
+}
+
+// Full 判断栈是否已满
+func (s *MuxType[T]) Full() bool {
+	return s.top.Load() == s.cap.Load()
+}
+
+// Push 向栈中压入一个元素，返回是否成功
 func (s *MuxType[T]) Push(val T) bool {
 	top := s.top.Load()
 	cap := s.cap.Load()
@@ -67,6 +88,7 @@ func (s *MuxType[T]) Push(val T) bool {
 	return true
 }
 
+// Pop 从栈中弹出一个元素，返回值和是否成功
 func (s *MuxType[T]) Pop() (val T, ok bool) {
 	top := s.top.Load()
 	if top < 1 {
@@ -85,6 +107,8 @@ func (s *MuxType[T]) Pop() (val T, ok bool) {
 	return val, true
 }
 
+// PushBatch 批量压入元素，返回成功数量和是否成功
+// 全量入栈，如果栈已满，则返回errStackFull
 func (s *MuxType[T]) BatchPush(vals ...T) (int, error) {
 	vslen := uint32(len(vals))
 	if vslen < 1 {
@@ -113,6 +137,7 @@ func (s *MuxType[T]) BatchPush(vals ...T) (int, error) {
 	return int(vslen), nil
 }
 
+// PopBatch 批量弹出元素，count是期望弹出的数量，返回实际弹出的元素
 func (s *MuxType[T]) BatchPop(count int) []T {
 	top := s.top.Load()
 	if top < 1 || count < 1 {
@@ -137,6 +162,7 @@ func (s *MuxType[T]) BatchPop(count int) []T {
 
 }
 
+// Top 返回栈顶元素，不弹出
 func (s *MuxType[T]) Top() (val T, ok bool) {
 	top := s.top.Load()
 	if top < 1 {
@@ -151,22 +177,7 @@ func (s *MuxType[T]) Top() (val T, ok bool) {
 	return s.data[top-1], true
 }
 
-func (s *MuxType[T]) Len() int {
-	return int(s.top.Load())
-}
-
-func (s *MuxType[T]) Cap() int {
-	return int(s.cap.Load())
-}
-
-func (s *MuxType[T]) IsFull() bool {
-	return s.top.Load() == s.cap.Load()
-}
-
-func (s *MuxType[T]) IsEmpty() bool {
-	return s.top.Load() == 0
-}
-
+// All 返回栈中所有元素
 func (s *MuxType[T]) All() []T {
 	top := s.top.Load()
 	if top < 1 {
@@ -185,6 +196,7 @@ func (s *MuxType[T]) All() []T {
 	return result
 }
 
+// Clear 清空栈
 func (s *MuxType[T]) Clean() {
 	top := s.top.Load()
 	if top < 1 {

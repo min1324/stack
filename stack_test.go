@@ -21,21 +21,21 @@ type Interface interface {
 func TestInit(t *testing.T) {
 	const cap = 10
 	var s stack.MuxSlice
-	if s.Len() != 0 || s.Cap() != 0 || !s.IsFull() || !s.IsEmpty() {
+	if s.Len() != 0 || s.Cap() != 0 || !s.Full() || !s.Empty() {
 		t.Fatalf("Init failed")
 	}
 	s.Init(cap)
 	if s.Cap() != cap {
 		t.Fatalf("Init failed cap=%d,want:%d", s.Cap(), cap)
 	}
-	if s.Len() != 0 || !s.IsEmpty() {
+	if s.Len() != 0 || !s.Empty() {
 		t.Fatalf("Init failed len=%d,want:%d", s.Len(), 0)
 	}
 	s.Init(cap * 2)
 	if s.Cap() != cap {
 		t.Fatalf("Init 2 failed cap=%d,want:%d", s.Cap(), cap)
 	}
-	if s.Len() != 0 || !s.IsEmpty() {
+	if s.Len() != 0 || !s.Empty() {
 		t.Fatalf("Init 2 failed len=%d,want:%d", s.Len(), 0)
 	}
 }
@@ -101,7 +101,7 @@ func TestUnion(t *testing.T) {
 			t.Fatalf("Push not full failed, i=%d", i)
 		}
 	}
-	if !s.IsFull() {
+	if !s.Full() {
 		t.Fatalf("IsFull err")
 	}
 	if s.Push(0) {
