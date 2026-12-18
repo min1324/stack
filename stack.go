@@ -12,6 +12,18 @@ const (
 	DefaultCap = 1 << 8
 )
 
+func New(cap int) *MuxSlice {
+	var s MuxSlice
+	s.Init(cap)
+	return &s
+}
+
+func NewType[T any](cap int) *MuxType[T] {
+	var s MuxType[T]
+	s.Init(cap)
+	return &s
+}
+
 // MuxSlice 固定大小的互斥锁数组栈
 type MuxSlice struct {
 	MuxType[any]
