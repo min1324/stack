@@ -30,7 +30,7 @@ type benchStack struct {
 
 func benchSMap(b *testing.B, bench benchStack) {
 	for _, m := range [...]Interface{
-		&stack.MuxType[any]{},
+		&stack.Type[any]{},
 		// &stack.LockFree{},
 	} {
 		b.Run(fmt.Sprintf("%T", m), func(b *testing.B) {

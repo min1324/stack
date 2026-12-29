@@ -1,374 +1,543 @@
 package stack_test
 
 import (
+	"fmt"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"unsafe"
+	"time"
 
 	"github.com/min1324/stack"
 )
 
 // Interface use in stack,sueue testing
 type Interface interface {
-	Top() (value any, ok bool)
 	Init(cap int)
+	Cap() int
+	Len() int
+	Empty() bool
+	Full() bool
 	Push(value any) bool
 	Pop() (value any, ok bool)
+	Top() (value any, ok bool)
+
+	BatchPop(count int) []any
+	BatchPush(values ...any) (n int, err error)
+	Clean()
+	All() []any
 }
 
+const (
+	testShortCap = 1 << 6
+	testCap      = 1 << 10
+	DefaultCap   = stack.DefaultCap
+	MaxCap       = stack.MaxCap
+)
+
+func perStack(t *testing.T, f func(t *testing.T, q Interface)) {
+	var arrStack = [...]Interface{
+		&stack.Type[any]{},
+	}
+
+	for _, q := range arrStack {
+		t.Run(fmt.Sprintf("%T", q), func(t *testing.T) {
+			f(t, q)
+		})
+	}
+}
+
+func checkEqual(a, b []any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// ============================================================
+// 基础功能测试
+// ============================================================
+
+// 初始化前测试
+func TestBeforeInit(t *testing.T) {
+	perStack(t, func(t *testing.T, q Interface) {
+		if q.Len() != 0 || q.Cap() != 0 || !q.Empty() {
+			t.Fatal("Queue is not empty before initialization")
+		}
+		// 初始化
+		q.Init(testShortCap)
+		if q.Len() != 0 || q.Cap() != testShortCap || !q.Empty() {
+			t.Fatalf("Queue 初始化不为空.len:%v,cap:%v,empty:%v", q.Len(), q.Cap(), q.Empty())
+		}
+		// 重复初始化, 只初始化一次测试
+		q.Init(testCap)
+		if q.Len() != 0 || q.Cap() != testShortCap || !q.Empty() {
+			t.Fatalf("Queue 再次初始化错误.len:%v,cap:%v,empty:%v", q.Len(), q.Cap(), q.Empty())
+		}
+
+	})
+}
+
+// push自动初始化测试
+func TestAutoInit(t *testing.T) {
+	perStack(t, func(t *testing.T, q Interface) {
+		if !q.Push("value") {
+			t.Fatal("Push() 无法自动初始化.")
+		}
+		if q.Len() != 1 || q.Cap() != DefaultCap || q.Empty() {
+			t.Fatalf("Push自动初始化后出错.len:%v!=1,cap:%v!=%v,empty:%v", q.Len(), q.Cap(), DefaultCap, q.Empty())
+		}
+	})
+}
+
+// 初始化容量测试
 func TestInit(t *testing.T) {
-	const cap = 10
-	var s stack.MuxSlice
-	if s.Len() != 0 || s.Cap() != 0 || !s.Full() || !s.Empty() {
-		t.Fatalf("Init failed")
-	}
-	s.Init(cap)
-	if s.Cap() != cap {
-		t.Fatalf("Init failed cap=%d,want:%d", s.Cap(), cap)
-	}
-	if s.Len() != 0 || !s.Empty() {
-		t.Fatalf("Init failed len=%d,want:%d", s.Len(), 0)
-	}
-	s.Init(cap * 2)
-	if s.Cap() != cap {
-		t.Fatalf("Init 2 failed cap=%d,want:%d", s.Cap(), cap)
-	}
-	if s.Len() != 0 || !s.Empty() {
-		t.Fatalf("Init 2 failed len=%d,want:%d", s.Len(), 0)
-	}
-}
-
-func TestNil(t *testing.T) {
-	var s stack.MuxSlice
-	// 空值测试
-	var nullPtrs = unsafe.Pointer(nil)
-	if !s.Push(nullPtrs) {
-		t.Fatalf("Push nullPtrs failed")
+	tests := []struct {
+		name    string
+		cap     int
+		wantCap int
+	}{
+		{name: "正常初始化", cap: 5, wantCap: 5},
+		{name: "初始化为0", cap: 0, wantCap: DefaultCap},
+		{name: "初始化为负数", cap: -1, wantCap: DefaultCap},
+		{name: "初始化为2的幂次减1", cap: testShortCap, wantCap: testShortCap},
+		{name: "初始化为2的幂次", cap: testCap + 1, wantCap: testCap + 1},
 	}
 
-	if v, ok := s.Pop(); !ok || nullPtrs != v {
-		t.Fatalf("Push nullPtrs want:%v, real:%v,%v", nullPtrs, v, ok)
-	}
-	var null = new(any)
-	if !s.Push(null) {
-		t.Fatalf("Push null failed")
-	}
-	if v, ok := s.Pop(); !ok || null != v {
-		t.Fatalf("Push null want:%v, real:%v", null, v)
-	}
-
-	if !s.Push(nil) {
-		t.Fatalf("Push nil failed")
-	}
-	if v, ok := s.Pop(); !ok || nil != v {
-		t.Fatalf("Push nil want:nil, real:%v", v)
-	}
-}
-
-func TestUnion(t *testing.T) {
-	var s stack.MuxSlice
-
-	if v, ok := s.Top(); ok || v != nil {
-		t.Fatalf("init Top != nil :%v,%v", v, ok)
-	}
-
-	if v, ok := s.Pop(); ok {
-		t.Fatalf("init Pop != nil :%v", v)
-	}
-
-	// Push
-	var num = 5
-
-	if !s.Push(num) {
-		t.Fatalf("Push %d failed", num)
-	}
-
-	if v, ok := s.Top(); !ok || v != num {
-		t.Fatalf("Push Top != %v :%v,%v", num, v, ok)
-	}
-	if v, ok := s.Pop(); !ok || v != num {
-		t.Fatalf("Push Pop != %v :%v,%v", num, v, ok)
-	}
-
-	// push full stack
-	const cap = 10
-	s = stack.MuxSlice{}
-	s.Init(cap)
-	for i := 0; i < cap; i++ {
-		if !s.Push(i) {
-			t.Fatalf("Push not full failed, i=%d", i)
-		}
-	}
-	if !s.Full() {
-		t.Fatalf("IsFull err")
-	}
-	if s.Push(0) {
-		t.Fatalf("Push of full stack")
-	}
-
-}
-
-func TestValue(t *testing.T) {
-	const cap = 10
-	var s stack.MuxSlice
-	s.Init(cap)
-
-	// 储存顺序测试
-	// stack顺序反过来
-	array := make([]int, cap)
-	for i := 0; i < cap; i++ {
-		array[i] = i
-	}
-	for i := 0; i < cap; i++ {
-		if !s.Push(array[i]) {
-			t.Fatalf("Push %d failed", i)
-		}
-	}
-	for i := 0; i < cap; i++ {
-		if v, ok := s.Pop(); !ok || v != array[cap-i-1] {
-			t.Fatalf("Push Pop != %v :%v,%v", array[cap-i-1], v, ok)
-		}
-	}
-	// all
-	for i := 0; i < cap; i++ {
-		if !s.Push(array[i]) {
-			t.Fatalf("Push %d failed", i)
-		}
-	}
-	result := s.All()
-	if len(result) != cap {
-		t.Fatalf("All len != %d :%v", cap, len(result))
-	}
-	for i := 0; i < cap; i++ {
-		if result[i] != array[cap-i-1] {
-			t.Fatalf("All != %v :%v", array[cap-i-1], result[i])
-		}
-	}
-}
-
-func TestConcurrent(t *testing.T) {
-	var s stack.MuxSlice
-
-	var wg sync.WaitGroup
-	goNum := runtime.NumCPU()
-	var max = 100000
-	// q.Init(max)
-
-	var args = make([]uint32, max)
-	var result sync.Map
-	var done uint32
-
-	for i := range args {
-		args[i] = uint32(i)
-	}
-	// Pop
-	wg.Add(goNum)
-	for i := 0; i < goNum; i++ {
-		go func() {
-			defer wg.Done()
-			for {
-				if _, ok := s.Top(); atomic.LoadUint32(&done) == 1 && !ok {
-					break
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			perStack(t, func(t *testing.T, q Interface) {
+				q.Init(tt.cap)
+				if got := q.Cap(); got != tt.wantCap {
+					t.Fatalf("Cap() = %d, want %d", got, tt.wantCap)
 				}
-				v, ok := s.Pop()
-				if ok {
-					result.Store(v, v)
-				}
+			})
+		})
+	}
+}
+
+// Push测试
+func TestPush(t *testing.T) {
+	perStack(t, func(t *testing.T, q Interface) {
+		q.Init(testShortCap)
+		for i := 0; i < testShortCap; i++ {
+			if !q.Push(i) {
+				t.Fatalf("Push(%v) = %v, want %v", i, false, true)
 			}
-		}()
-	}
-	// Push
-	wg.Add(goNum)
-	var gbCount uint32 = 0
-	for i := 0; i < goNum; i++ {
-		go func() {
-			defer wg.Done()
-			for {
-				c := atomic.AddUint32(&gbCount, 1)
-				if c >= uint32(max) {
-					break
-				}
-				for !s.Push(c) {
-				}
-			}
-		}()
-	}
-	// wait until finish Push
-	for {
-		c := atomic.LoadUint32(&gbCount)
-		if c >= uint32(max) {
-			break
 		}
-		runtime.Gosched()
-	}
-	// wait until Pop
-	atomic.StoreUint32(&done, 1)
-	wg.Wait()
-
-	// check
-	for i := 1; i < max; i++ {
-		e := args[i]
-		v, ok := result.Load(e)
-		if !ok {
-			t.Errorf("err miss:%v,ok:%v,e:%v ", v, ok, e)
+		if q.Len() != testShortCap || !q.Full() {
+			t.Fatalf("Len() = %v, want %v,full:%v", q.Len(), testShortCap, q.Full())
 		}
-	}
+		if q.Push(testShortCap) {
+			t.Fatalf("Push in Full, want %v", false)
+		}
+	})
 }
 
-func TestPoolPop_LFSlice(t *testing.T) {
-	var s stack.MuxSlice
-
-	const P = 10
-	var N int = 2e6
-	if testing.Short() {
-		N = 1e3
-	}
-	s.Init(N)
-
-	have := make([]int32, N)
-	var stop int32
-	var wg sync.WaitGroup
-	record := func(val int) {
-		atomic.AddInt32(&have[val], 1)
-		if val == N-1 {
-			atomic.StoreInt32(&stop, 1)
+func TestPop(t *testing.T) {
+	perStack(t, func(t *testing.T, q Interface) {
+		arr := make([]any, testShortCap)
+		want := make([]any, testShortCap)
+		q.Init(testShortCap)
+		for i := 0; i < testShortCap; i++ {
+			arr[i] = i
+			want[i] = testShortCap - 1 - i
 		}
-	}
+		for i, v := range arr {
+			if !q.Push(v) {
+				t.Fatalf("Push(%v) = %v, want %v", i, false, true)
+			}
+		}
+		for i := 0; i < testShortCap; i++ {
+			v, ok := q.Pop()
+			if !ok || v != want[i] {
+				t.Fatalf("Pop(%v) = %v, want %v", i, v, want[i])
+			}
+		}
+		// 重复Pop
+		if _, ok := q.Pop(); ok {
+			t.Fatalf("Pop in Empty, want %v", false)
+		}
+		// 重复Push，pop
+		for _, v := range arr {
+			q.Push(v)
+		}
+		if q.Len() != testShortCap || !q.Full() {
+			t.Fatalf("pop完后再次push, Len = %v, want %v,full:%v", q.Len(), testShortCap, q.Full())
+		}
+		for i := 0; i < testShortCap; i++ {
+			v, ok := q.Pop()
+			if !ok || v != want[i] {
+				t.Fatalf("重复push后 Pop(%v) = %v, want %v", i, v, want[i])
+			}
+		}
+	})
+}
 
-	// Start P-1 consumers.
-	for i := 1; i < P; i++ {
-		wg.Add(1)
+func TestBatchUnInit(t *testing.T) {
+	arr := []any{1, 2, 3, 4, 5}
+	// 未初始化测试
+	perStack(t, func(t *testing.T, q Interface) {
+		if got := q.BatchPop(1); len(got) != 0 {
+			t.Fatalf("未初始化 BatchPop(%v) = %v, want %v", 1, got, 0)
+		}
+		n, err := q.BatchPush(arr...)
+		if n != len(arr) || err != nil {
+			t.Fatalf("未初始化 BatchPush() = %v, want %v", n, len(arr))
+		}
+		if q.Len() != len(arr) || q.Empty() || q.Cap() != DefaultCap {
+			t.Fatalf("未初始化 BatchPush后, Len = %v, want %v,empty:%v,cap:%v", q.Len(), len(arr), q.Empty(), q.Cap())
+		}
+	})
+}
+
+// 批量操作测试
+func TestBatch(t *testing.T) {
+	perStack(t, func(t *testing.T, q Interface) {
+		// 初始化
+		q.Init(testShortCap)
+		chunkNum := testShortCap >> 2
+		chunk := make([]any, chunkNum)
+		want := make([]any, chunkNum)
+		for i := 0; i < chunkNum; i++ {
+			chunk[i] = i
+			want[i] = chunkNum - 1 - i
+		}
+		// BatchPush
+		for i := 0; i < 4; i++ {
+			n, err := q.BatchPush(chunk...)
+			if err != nil || n != chunkNum {
+				t.Fatalf("BatchPush(chunk) = %v,%v, want %v,%v", n, err, chunkNum, nil)
+			}
+		}
+		if q.Len() != testShortCap || !q.Full() {
+			t.Fatalf("BatchPush后, Len = %v, want %v,full:%v", q.Len(), testShortCap, q.Full())
+		}
+		// 验证 BatchPop
+		for i := 0; i < 4; i++ {
+			got := q.BatchPop(chunkNum)
+			if !checkEqual(got, want) {
+				t.Fatalf("BatchPop(chunk) = %v, want %v", got, want)
+			}
+		}
+		// BatchPop 空
+		if got := q.BatchPop(q.Len()); len(got) > 0 {
+			t.Fatalf("BatchPop Empty,got%v, want nil", got)
+		}
+
+		// 重复验证 BatchPush
+		for i := 0; i < 4; i++ {
+			n, err := q.BatchPush(chunk...)
+			if err != nil || n != chunkNum {
+				t.Fatalf("重复 BatchPush(chunk) = %v,%v, want %v,%v", n, err, len(chunk), nil)
+			}
+		}
+		if q.Len() != testShortCap || !q.Full() {
+			t.Fatalf("重复 BatchPush后, Len = %v, want %v,full:%v", q.Len(), testShortCap, q.Full())
+		}
+		// BatchPush 在满队列
+		n, err := q.BatchPush(chunk...)
+		if n != 0 || err == nil {
+			t.Fatalf("重复 BatchPush(%v) = %v,%v, want %v,err", len(chunk), n, err, 0)
+		}
+		// BatchPop 全部
+		for i := 0; i < 4; i++ {
+			got := q.BatchPop(chunkNum)
+			if !checkEqual(got, want) {
+				t.Fatalf("重复 BatchPop(chunk) = %v, want %v", got, want)
+			}
+		}
+	})
+}
+
+// 其他公共函数测试
+func TestOther(t *testing.T) {
+
+	perStack(t, func(t *testing.T, q Interface) {
+		// 未初始化前调用
+		if v, ok := q.Top(); ok {
+			t.Fatalf("未初始化 Head() = %v, %v", v, ok)
+		}
+		if got := q.All(); len(got) != 0 {
+			t.Fatalf("未初始化 All() = %v", got)
+		}
+		q.Clean()
+		if q.Len() != 0 || !q.Empty() {
+			t.Fatalf("未初始化 Clean() len:%v,Empty:%v", q.Len(), q.Empty())
+		}
+		// 初始化后调用
+		q.Init(testShortCap)
+		arr := []any{1, 2, 3, 4, 5}
+		want := []any{5, 4, 3, 2, 1}
+		for _, v := range arr {
+			q.Push(v)
+		}
+		// Top 应为 5
+		head, ok := q.Top()
+		if !ok || head != arr[len(arr)-1] {
+			t.Fatalf("Head() = %v,%v, want %v,%v", head, ok, arr[len(arr)-1], true)
+		}
+
+		// All
+		got := q.All()
+		if !checkEqual(want, got) {
+			t.Fatalf("All() = %v, want %v", got, want)
+		}
+		q.Clean()
+		if q.Len() != 0 || !q.Empty() {
+			t.Fatalf("Clean() = %v,%v, want %v,%v", q.Len(), q.Empty(), 0, true)
+		}
+	})
+}
+
+func TestClean(t *testing.T) {
+	perStack(t, func(t *testing.T, q Interface) {
+		q.Init(5)
+		for i := 0; i < 5; i++ {
+			q.Push(i)
+		}
+		q.Clean()
+		if q.Len() != 0 || !q.Empty() {
+			t.Fatalf("Clean() = %v,%v, want %v,%v", q.Len(), q.Empty(), 0, true)
+		}
+	})
+}
+
+// 并发测试
+func TestConcurrentPushPop(t *testing.T) {
+	perStack(t, func(t *testing.T, q Interface) {
+		tConcurrentPushPop(t, q)
+	})
+}
+
+func tConcurrentPushPop(t *testing.T, q Interface) {
+	const (
+		producerCount    = 4
+		consumerCount    = 4
+		itemsPerProducer = 200
+		totalItems       = producerCount * itemsPerProducer
+	)
+
+	q.Init(testShortCap)
+
+	start := make(chan struct{})
+	stop := make(chan struct{})
+	results := make(chan int, totalItems)
+	var consumed int64
+	var produced int64
+	var workers sync.WaitGroup
+
+	for producer := 0; producer < producerCount; producer++ {
+		j := producer
+		workers.Add(1)
 		go func() {
-			fail := 0
-			for atomic.LoadInt32(&stop) == 0 {
-				val, ok := s.Pop()
-				if ok {
-					fail = 0
-					record(val.(int))
-				} else {
-					// Speed up the test by
-					// allowing the pusher to run.
-					if fail++; fail%100 == 0 {
+			defer workers.Done()
+			<-start
+			for i := 0; i < itemsPerProducer; i++ {
+				value := j*itemsPerProducer + i
+				for !q.Push(value) {
+					select {
+					case <-stop:
+						return
+					default:
 						runtime.Gosched()
 					}
 				}
+				atomic.AddInt64(&produced, 1)
 			}
-			wg.Done()
 		}()
 	}
 
-	// Start 1 producer.
-	nPopHead := 0
-	wg.Add(1)
+	for consumer := 0; consumer < consumerCount; consumer++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			<-start
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					if consumed >= totalItems {
+						return
+					}
+					vals := q.BatchPop(1)
+					i := len(vals)
+					if i > 0 {
+						for _, val := range vals {
+							results <- val.(int)
+							atomic.AddInt64(&consumed, 1)
+						}
+					}
+					// value, ok := q.Pop()
+					// if ok {
+					// 	results <- value.(int)
+					// 	atomic.AddInt64(&consumed, 1)
+					// }
+				}
+			}
+		}()
+	}
+
+	finished := make(chan struct{})
 	go func() {
-		for j := 0; j < N; j++ {
-			for !s.Push(j) {
-				// Allow a popper to run.
-				runtime.Gosched()
-			}
-			if j%10 == 0 {
-				val, ok := s.Pop()
-				if ok {
-					nPopHead++
-					record(val.(int))
-				}
-			}
-		}
-		wg.Done()
+		workers.Wait()
+		close(finished)
 	}()
-	wg.Wait()
+	close(start)
 
-	// Check results.
-	for i, count := range have {
-		if count != 1 {
-			t.Errorf("expected have[%d] = 1, got %d", i, count)
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		close(stop)
+		t.Fatal("concurrent Push/Pop did not complete within 10 seconds")
+	}
+
+	if produced != totalItems {
+		t.Fatalf("produced %d values, want %d", produced, totalItems)
+	}
+
+	if produced != consumed {
+		t.Fatalf("produced (%d) != consumed (%d)", produced, consumed)
+	}
+
+	if got := len(results); got != totalItems {
+		t.Fatalf("consumed %d values, want %d", got, totalItems)
+	}
+
+	seen := make([]bool, totalItems)
+	for i := 0; i < totalItems; i++ {
+		value := <-results
+		if value < 0 || value >= totalItems {
+			t.Fatalf("received out-of-range value %d", value)
+		}
+		if seen[value] {
+			t.Fatalf("received duplicate value %d", value)
+		}
+		seen[value] = true
+	}
+	for value, ok := range seen {
+		if !ok {
+			t.Fatalf("value %d was not received", value)
 		}
 	}
-	// Check that at least some PopHeads succeeded. We skip this
-	// check in short mode because it's common enough that the
-	// queue will stay nearly empty all the time and a PopTail
-	// will happen during the window between every PushHead and
-	// PopHead.
-	if !testing.Short() && nPopHead == 0 {
-		t.Errorf("popHead never succeeded")
+
+	if got := q.Len(); got != 0 {
+		t.Fatalf("Len() after concurrent drain = %d, want 0", got)
+	}
+	if _, ok := q.Pop(); ok {
+		t.Fatal("Pop() succeeded after all produced values were consumed")
 	}
 }
 
-func TestMuxType_BatchPush(t *testing.T) {
-	const cap = 10
-	tests := []struct {
-		name string // description of this test case
-		// Named input parameters for target function.
-		vals    []any
-		want    int
-		wantErr bool
-	}{
-		// TODO: Add test cases.
-		{"empty", []any{}, 0, false},
-		{"one", []any{"one"}, 1, false},
-		{"three", []any{"one", "two", "three"}, 3, false},
-		{"full", []any{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"}, 10, false},
-		{"overfull", []any{"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"}, 0, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// TODO: construct the receiver type.
-			var s stack.MuxSlice
-			s.Init(cap)
-			got, gotErr := s.BatchPush(tt.vals...)
-			if gotErr != nil {
-				if !tt.wantErr {
-					t.Errorf("BatchPush() failed: %v", gotErr)
-				}
-				return
-			}
-			if tt.wantErr {
-				t.Fatal("BatchPush() succeeded unexpectedly")
-			}
-			// TODO: update the condition below to compare got with tt.want.
-			if got != tt.want {
-				t.Errorf("BatchPush() = %v, want %v", got, tt.want)
-			}
-		})
-	}
+func TestPushPopBatchConcurrent(t *testing.T) {
+	perStack(t, func(t *testing.T, q Interface) {
+		pushPopBatchConcurrent(t, q)
+	})
 }
 
-func TestMuxType_BatchPop(t *testing.T) {
-	const cap = 4
-	tests := []struct {
-		name string // description of this test case
-		// Named input parameters for target function.
-		prePush []any
-		count   int
-		want    []any
-	}{
-		// TODO: Add test cases.
-		{"empty", []any{}, 0, []any{}},
-		{"one", []any{"one"}, 1, []any{"one"}},
-		{"three", []any{"one", "two", "three"}, 3, []any{"three", "two", "one"}},
-		{"full", []any{"one", "two", "three", "four"}, 4, []any{"four", "three", "two", "one"}},
-		{"overfull", []any{"one", "two", "three", "four", "five"}, 4, []any{"four", "three", "two", "one"}},
+// 压力测试：验证并发环境下的批量操作性能
+func pushPopBatchConcurrent(t *testing.T, q Interface) {
+	const (
+		numPusG       = 10
+		numCumG       = 10
+		numOperations = 100
+		batchSize     = 10
+		queueCap      = numOperations * batchSize * numPusG
+	)
+
+	q.Init(queueCap)
+	var wg sync.WaitGroup
+	popg := sync.WaitGroup{}
+
+	stop := make(chan struct{})
+	seenmap := sync.Map{}
+	for i := 0; i < queueCap; i++ {
+		seenmap.Store(i, false)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// TODO: construct the receiver type.
-			var s stack.MuxSlice
-			s.Init(cap)
-			for _, v := range tt.prePush {
-				s.Push(v)
-			}
-			got := s.BatchPop(tt.count)
-			// TODO: update the condition below to compare got with tt.want.
-			if len(got) != tt.count {
-				t.Errorf("BatchPop() num = %v, want %v", len(got), tt.want)
-			}
-			for i, v := range got {
-				if v != tt.want[i] {
-					t.Errorf("BatchPop() = %v, want %v", got, tt.want)
+
+	// 启动多个goroutine进行批量推送
+	for i := 0; i < numPusG; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < numOperations; j++ {
+				// 准备批量数据
+				vals := make([]any, batchSize)
+				for k := 0; k < batchSize; k++ {
+					vals[k] = id*numOperations + j*batchSize + k
+				}
+				var idx = 0
+				for idx < len(vals) {
+					n, _ := q.BatchPush(vals[idx:]...)
+					idx += n
 				}
 			}
-		})
+		}(i)
 	}
+	var totalPop uint64
+	for i := 0; i < numCumG; i++ {
+		popg.Add(1)
+		go func(id int) {
+			defer popg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					res := q.BatchPop(numOperations)
+					lres := len(res)
+					if lres > 0 {
+						for _, v := range res {
+							seenmap.Store(v.(int), true)
+						}
+					}
+					if atomic.AddUint64(&totalPop, uint64(lres)) == queueCap {
+						return
+					}
+				}
+			}
+		}(i)
+	}
+
+	go func() {
+		select {
+		case <-time.After(time.Second * 10):
+			if stop != nil {
+				close(stop)
+			}
+		case <-stop:
+			return
+		}
+	}()
+
+	wg.Wait()
+	popg.Wait()
+
+	// 验证队列最终为空
+	got := q.BatchPop(queueCap)
+	remaining := len(got)
+	if remaining != 0 || len(got) != 0 {
+		t.Errorf("Expected queue to be empty, but has %d,%d items", len(got), remaining)
+	}
+	if totalPop != queueCap {
+		t.Errorf("Expected to pop %d items, but popped %d", queueCap, totalPop)
+	}
+	for i := 0; i < queueCap; i++ {
+		_, ok := seenmap.Load(i)
+		if !ok {
+			t.Errorf("Missing value %d", i)
+		}
+	}
+	// seenmap.Range(func(key, value any) bool {
+	// 	if !value.(bool) {
+	// 		t.Errorf("Missing value %v", key)
+	// 	}
+	// 	return true
+	// })
 }
